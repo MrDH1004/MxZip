@@ -42,12 +42,15 @@ try {
         cmd /c "`"$root\shell\build.cmd`" 2>nul" | Select-Object -Last 1
         if ($LASTEXITCODE) { throw "셸 확장 빌드 실패" }
         Sign "$root\shell\build\mxzipshell.dll"
+        # build\menu: the Windows 11 menu package (signed when MXZIP_MENU_PFX[_B64] is set, see make_menu_package.py)
+        python make_menu_package.py
+        if ($LASTEXITCODE) { throw "Windows 11 메뉴 패키지 빌드 실패" }
         # setuptools is excluded: nothing needs it at run time, but bundled, its runtime hook imported it on
         # every launch (~0.15 s of the right-click delay).
         # --clean: a cached build\MxZip\MxZip.exe kept the old icon after MxZip.ico changed.
         Run python @("-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed", "--name", "MxZip",
             "--icon", "MxZip.ico", "--version-file", "build\version_info.txt", "--add-data", "MxZip.ico;.",
-            "--add-data", "LICENSE;.",
+            "--add-data", "LICENSE;.", "--add-data", "build\menu;menu", "--hidden-import", "win11menu",
             "--add-binary", "shell\build\mxzipshell.dll;.", "--add-binary", "tools\7z.exe;tools",
             "--add-binary", "tools\7z.dll;tools", "--add-binary", "tools\libarchive.dll;tools",
             "--add-binary", "tools\mxzip_accel.dll;tools", "--add-data", "tools\7zip-pins.json;tools",

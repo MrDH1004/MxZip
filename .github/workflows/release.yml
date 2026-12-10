@@ -76,14 +76,21 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           MXZIP_NO_UPDATE: "1"
         run: |
-          foreach ($suite in @('test_settings_core', 'test_preferences', 'test_settings_flows', 'test_appearance', 'test_shell_settings', 'test_ui_renewal')) {
+          foreach ($suite in @('test_settings_core', 'test_preferences', 'test_settings_flows', 'test_appearance', 'test_shell_settings', 'test_ui_renewal', 'test_win11menu')) {
             python -W ignore -m unittest $suite
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
 
       - name: Build app (shell extension + exe)
         shell: powershell
-        run: .\build.ps1 -Stage app
+        env:
+          # signs the Windows 11 menu package (make_menu_package.py); its subject must be CN=MxZip
+          MXZIP_MENU_PFX_B64: ${{ secrets.MXZIP_MENU_PFX_B64 }}
+          MXZIP_MENU_PFX_PASSWORD: ${{ secrets.MXZIP_MENU_PFX_PASSWORD }}
+        run: |
+          .\build.ps1 -Stage app
+          $msix = @(Get-ChildItem dist\MxZip -Recurse -Filter MxZip-menu.msix)
+          if ($msix.Count -ne 1) { throw "Windows 11 menu package missing (secret MXZIP_MENU_PFX_B64 not set?)" }
 
       - name: Packaged native accelerator and EXE smoke
         shell: powershell

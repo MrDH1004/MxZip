@@ -20,7 +20,7 @@ jobs = [("core unit tests", [sys.executable, "-W", "ignore", "-m", "unittest", "
         ("right-click aggregation", [sys.executable, "-W", "ignore", "test_aggregation.py"])]
 jobs += [(f"gui: {g}", [sys.executable, "-W", "ignore", "test_gui_flows.py", g]) for g in GUI_GROUPS]
 jobs += [(f"preferences: {module}", [sys.executable, "-W", "ignore", "-m", "unittest", module])
-         for module in ("test_settings_core", "test_preferences", "test_settings_flows", "test_appearance", "test_shell_settings", "test_ui_renewal")]
+         for module in ("test_settings_core", "test_preferences", "test_settings_flows", "test_appearance", "test_shell_settings", "test_ui_renewal", "test_win11menu")]
 
 bad = 0
 for name, cmd in jobs:

@@ -316,6 +316,55 @@ class PreferencesDialog(QDialog):
         multi = self._combo(form, "shell_multi", "여러 파일 선택 시",
                             [("하나로 모아서 처리", "combined"), ("파일별로 처리", "separate")])
         master.toggled.connect(lambda on: [widget.setEnabled(on) for widget in children + [multi]])
+        import win11menu
+        if win11menu.available():  # Windows 11: MxZip sits under "더 많은 옵션 표시" unless one of these is on
+            self._gap(form)
+            self.modern_menu_button = self._button(form, "", self._toggle_modern_menu)
+            self.classic_menu_button = self._button(form, "", self._toggle_classic_menu)
+            self._hint(form, "새 메뉴 표시: 처음 한 번 관리자 승인 필요. "
+                             "기존 메뉴로 보기: 모든 프로그램 항목이 바로 보이며 탐색기가 다시 시작됩니다.")
+            self._update_menu_buttons()
+
+    def _update_menu_buttons(self):
+        import win11menu
+        self.modern_menu_button.setText("Windows 11 새 메뉴에서 빼기" if win11menu.modern_on()
+                                        else "Windows 11 새 메뉴에 표시")
+        self.classic_menu_button.setText("새 메뉴로 되돌리기" if win11menu.classic_on() else "기존 메뉴로 보기")
+
+    def _menu_action(self, title, action):
+        import win11menu
+        from PySide6.QtWidgets import QApplication
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            action()
+        except win11menu.MenuError as exc:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, title, str(exc))
+            return
+        except Exception as exc:
+            QApplication.restoreOverrideCursor()
+            self._error(title, exc)
+            return
+        finally:
+            self._update_menu_buttons()
+        QApplication.restoreOverrideCursor()
+
+    def _toggle_modern_menu(self):
+        import win11menu
+        on = not win11menu.modern_on()
+        self._menu_action("Windows 11 메뉴", win11menu.enable if on else win11menu.disable)
+        if on and win11menu.modern_on():
+            note = "\n기존 메뉴로 보는 중에는 새 메뉴가 나오지 않습니다." if win11menu.classic_on() else ""
+            QMessageBox.information(self, "Windows 11 메뉴", "우클릭 메뉴에 MxZip을 표시했습니다." + note)
+
+    def _toggle_classic_menu(self):
+        import win11menu
+        on = not win11menu.classic_on()
+        text = ("기존 메뉴로 바꿉니다." if on else "Windows 11 새 메뉴로 되돌립니다.") + \
+            "\n탐색기가 다시 시작되어 열린 폴더 창이 닫힙니다."
+        if QMessageBox.question(self, "우클릭 메뉴", text) != QMessageBox.StandardButton.Yes:
+            return
+        self._menu_action("우클릭 메뉴", lambda: win11menu.set_classic(on))
 
     def _compress_tab(self):
         form = self._tab("압축", "새 압축 파일을 만들 때 사용할 기본값")

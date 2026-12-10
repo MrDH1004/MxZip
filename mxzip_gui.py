@@ -1946,6 +1946,8 @@ def shell_register():
         for key in SHELLEX_KEYS:
             with winreg.CreateKey(H, key) as k:
                 winreg.SetValueEx(k, "", 0, winreg.REG_SZ, SHELLEX_CLSID)
+    import win11menu
+    win11menu.refresh()  # the Windows 11 menu package follows the new build when it is turned on
 
 
 def shell_unregister():
@@ -2253,7 +2255,12 @@ def main():
             assoc.unregister()
             if args[0] == "--unregister-all":
                 shell_unregister()
+                import win11menu
+                win11menu.remove_all()
         return 0
+    if args[:1] in (["--modern-menu"], ["--classic-menu"]):  # Windows 11 menu options, for scripts and tests
+        import win11menu
+        return win11menu.main(args)
     if args[:1] == ["--updated"] and os.environ.get("MXZIP_UPDATE_TEST_MARKER"):
         from version import __version__  # update test: prove the new version started, without a window
         with open(os.environ["MXZIP_UPDATE_TEST_MARKER"], "w", encoding="utf-8") as f:

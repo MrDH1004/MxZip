@@ -18,12 +18,15 @@
 #include <shlwapi.h>
 #include <shellapi.h>
 #include <strsafe.h>
+#include <memory>
 #include <new>
 #include <string>
 #include <vector>
 
 // {E856C547-DF4F-438A-9357-3225756E4D24}
 static const CLSID CLSID_MxZipMenu = {0xe856c547, 0xdf4f, 0x438a, {0x93, 0x57, 0x32, 0x25, 0x75, 0x6e, 0x4d, 0x24}};
+// {6FE804DA-1483-41A9-8125-83534283D437}: the Windows 11 menu command (IExplorerCommand), see MxZipCommand
+static const CLSID CLSID_MxZipCommand = {0x6fe804da, 0x1483, 0x41a9, {0x81, 0x25, 0x83, 0x53, 0x42, 0x83, 0xd4, 0x37}};
 enum { CMD_COMPRESS, CMD_DIALOG, CMD_HERE, CMD_FOLDER, CMD_EACH, CMD_SMART, CMD_EXTRACTDLG, N_CMDS };
 static const wchar_t* const VERBS_W[] = {L"MxZip.compress", L"MxZip.compressdlg", L"MxZip.extracthere", L"MxZip.extractfolder",
                                          L"MxZip.compresseach", L"MxZip.extractsmart", L"MxZip.extractdlg"};
@@ -238,6 +241,104 @@ static bool write_utf8(const std::wstring& path, const std::wstring& text) {
     return ok && w == s.size();
 }
 
+// The items for a selection (shared by the classic menu and the Windows 11 menu): their commands and labels
+// with &-mnemonics, the ZIP a compress item writes (out) and the folder "<name>\ 에 풀기" names (into).
+static void plan_items(const std::vector<std::wstring>& paths, std::wstring& out, std::wstring& into,
+                       std::vector<int>& cmds, std::vector<std::wstring>& labels) {
+    out = output_path(paths);
+    cmds.clear();
+    labels.clear();
+    into.clear();
+    std::wstring arc_exts = ext_list(L"ArchiveExts"), img_exts = ext_list(L"ImageExts");
+    DWORD enabled = menu_mask();
+    bool english = english_menu();
+    bool extractable = true, archives = true;  // every item extractable / every item an archive proper
+    for (auto& p : paths) {
+        int k = extract_kind(p, arc_exts, img_exts);
+        extractable = extractable && k != 0;
+        archives = archives && k == 1;
+    }
+    if (extractable) {  // the usual archiver set: here, smart, "<name>\", and the extract window
+        if (enabled & 2) {
+            cmds.push_back(CMD_HERE);
+            labels.push_back(english ? L"Extract &here" : L"여기에 풀기(&Z)");
+        }
+        if (enabled & 8) {  // one top-level item: next to the archive; several: into "<name>\"
+            cmds.push_back(CMD_SMART);
+            labels.push_back(english ? L"Smart e&xtract" : L"알아서 풀기(&Z)");
+        }
+        if (enabled & 4) {
+            cmds.push_back(CMD_FOLDER);
+            if (paths.size() == 1) {  // "Kings (2)\ 에 풀기": the real folder, numbered if taken
+                into = extract_dir(paths[0]);
+                std::wstring n = file_name(into);
+                if (n.size() > 52)
+                    n = n.substr(0, 24) + L"…" + n.substr(n.size() - 24);
+                labels.push_back(english ? L"Extract to " + escape_amp(n) + L"\\(&E)" : escape_amp(n) + L"\\ 에 풀기(&E)");
+            } else {
+                labels.push_back(english ? L"Extract to separate folders(&E)" : L"각각의 폴더에 풀기(&E)");
+            }
+        }
+        if (enabled & 16) {
+            cmds.push_back(CMD_EXTRACTDLG);
+            labels.push_back(english ? L"Extract with MxZip(&B)..." : L"MxZip으로 압축 풀기(&B)...");
+        }
+    }
+    if (!out.empty() && !archives && (enabled & 1)) {  // archives get the extract items only
+        // like Bandizip: "<folder>.zip" (all in one, named after the folder) is always offered;
+        // "each" is added next to it when several items are selected and the setting asks for it
+        cmds.push_back(CMD_COMPRESS);
+        labels.push_back(english ? L"Compress to " + escape_amp(file_name(out)) + L" - &MxZip" : menu_label(out));
+        if (paths.size() > 1 && separate_archives()) {
+            cmds.push_back(CMD_EACH);
+            labels.push_back(english ? L"Compress each item to ZIP - MxZip" : L"각각 ZIP 파일로 압축하기 - MxZip");
+        }
+        cmds.push_back(CMD_DIALOG);
+        labels.push_back(english ? L"Compress with MxZip(&W)..." : L"MxZip으로 압축하기(&W)...");
+    }
+}
+
+// Starts MxZip for command `which` on the selection (the list goes in a UTF-8 temp file).
+static HRESULT launch(int which, const std::vector<std::wstring>& paths, std::wstring out, const std::wstring& into) {
+    std::wstring cmd = read_command();
+    if (cmd.empty() || paths.empty())
+        return E_FAIL;
+    bool compress = which == CMD_COMPRESS || which == CMD_EACH;
+    if (compress && out.empty())
+        out = output_path(paths);
+    if (compress && out.empty())
+        return E_FAIL;
+
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    wchar_t list[MAX_PATH];
+    StringCchPrintfW(list, MAX_PATH, L"%smxzip_sel_%lu_%llu.txt", tmp, GetCurrentProcessId(), GetTickCount64());
+    std::wstring text;
+    for (auto& p : paths)
+        text += p + L"\n";
+    if (!write_utf8(list, text))
+        return E_FAIL;
+
+    std::wstring line = compress ? cmd + L" --archive-list \"" + list + L"\" --out \"" + out + L"\"" +
+                                       (which == CMD_EACH ? L" --each" : L"")
+                      : which == CMD_DIALOG   ? cmd + L" --compress-dialog-list \"" + list + L"\""
+                      : which == CMD_HERE     ? cmd + L" --extract-list here \"" + list + L"\""
+                      : which == CMD_SMART    ? cmd + L" --extract-list smart \"" + list + L"\""
+                      : which == CMD_EXTRACTDLG ? cmd + L" --extract-list dialog \"" + list + L"\""
+                                              : cmd + L" --extract-list folder \"" + list + L"\"" +
+                                                    (into.empty() ? L"" : L" --out \"" + into + L"\"");
+    std::wstring dir = paths[0].substr(0, last_sep(paths[0]) + 1);
+    STARTUPINFOW si = {sizeof(si)};
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(nullptr, &line[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
+        DeleteFileW(list);
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return S_OK;
+}
+
 class MxZipMenu : public IShellExtInit, public IContextMenu {
     long refs_ = 1;
     std::vector<std::wstring> paths_;
@@ -294,57 +395,8 @@ public:
             return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
         if (paths_.empty() || read_command().empty())
             return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
-        out_ = output_path(paths_);
-        cmds_.clear();
         std::vector<std::wstring> labels;
-        into_.clear();
-        std::wstring arc_exts = ext_list(L"ArchiveExts"), img_exts = ext_list(L"ImageExts");
-        DWORD enabled = menu_mask();
-        bool english = english_menu();
-        bool extractable = true, archives = true;  // every item extractable / every item an archive proper
-        for (auto& p : paths_) {
-            int k = extract_kind(p, arc_exts, img_exts);
-            extractable = extractable && k != 0;
-            archives = archives && k == 1;
-        }
-        if (extractable) {  // the usual archiver set: here, smart, "<name>\", and the extract window
-            if (enabled & 2) {
-                cmds_.push_back(CMD_HERE);
-                labels.push_back(english ? L"Extract &here" : L"여기에 풀기(&Z)");
-            }
-            if (enabled & 8) {  // one top-level item: next to the archive; several: into "<name>\"
-                cmds_.push_back(CMD_SMART);
-                labels.push_back(english ? L"Smart e&xtract" : L"알아서 풀기(&Z)");
-            }
-            if (enabled & 4) {
-                cmds_.push_back(CMD_FOLDER);
-                if (paths_.size() == 1) {  // "Kings (2)\ 에 풀기": the real folder, numbered if taken
-                    into_ = extract_dir(paths_[0]);
-                    std::wstring n = file_name(into_);
-                    if (n.size() > 52)
-                        n = n.substr(0, 24) + L"…" + n.substr(n.size() - 24);
-                    labels.push_back(english ? L"Extract to " + escape_amp(n) + L"\\(&E)" : escape_amp(n) + L"\\ 에 풀기(&E)");
-                } else {
-                    labels.push_back(english ? L"Extract to separate folders(&E)" : L"각각의 폴더에 풀기(&E)");
-                }
-            }
-            if (enabled & 16) {
-                cmds_.push_back(CMD_EXTRACTDLG);
-                labels.push_back(english ? L"Extract with MxZip(&B)..." : L"MxZip으로 압축 풀기(&B)...");
-            }
-        }
-        if (!out_.empty() && !archives && (enabled & 1)) {  // archives get the extract items only
-            // like Bandizip: "<folder>.zip" (all in one, named after the folder) is always offered;
-            // "each" is added next to it when several items are selected and the setting asks for it
-            cmds_.push_back(CMD_COMPRESS);
-            labels.push_back(english ? L"Compress to " + escape_amp(file_name(out_)) + L" - &MxZip" : menu_label(out_));
-            if (paths_.size() > 1 && separate_archives()) {
-                cmds_.push_back(CMD_EACH);
-                labels.push_back(english ? L"Compress each item to ZIP - MxZip" : L"각각 ZIP 파일로 압축하기 - MxZip");
-            }
-            cmds_.push_back(CMD_DIALOG);
-            labels.push_back(english ? L"Compress with MxZip(&W)..." : L"MxZip으로 압축하기(&W)...");
-        }
+        plan_items(paths_, out_, into_, cmds_, labels);
         if (cmds_.empty())
             return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
         if (!bmp_)
@@ -385,43 +437,7 @@ public:
         int which = command_of(pici);
         if (which < 0)
             return E_FAIL;
-        std::wstring cmd = read_command();
-        if (cmd.empty() || paths_.empty())
-            return E_FAIL;
-        bool compress = which == CMD_COMPRESS || which == CMD_EACH;
-        if (compress && out_.empty())
-            out_ = output_path(paths_);
-        if (compress && out_.empty())
-            return E_FAIL;
-
-        wchar_t tmp[MAX_PATH];
-        GetTempPathW(MAX_PATH, tmp);
-        wchar_t list[MAX_PATH];
-        StringCchPrintfW(list, MAX_PATH, L"%smxzip_sel_%lu_%llu.txt", tmp, GetCurrentProcessId(), GetTickCount64());
-        std::wstring text;
-        for (auto& p : paths_)
-            text += p + L"\n";
-        if (!write_utf8(list, text))
-            return E_FAIL;
-
-        std::wstring line = compress ? cmd + L" --archive-list \"" + list + L"\" --out \"" + out_ + L"\"" +
-                                           (which == CMD_EACH ? L" --each" : L"")
-                          : which == CMD_DIALOG   ? cmd + L" --compress-dialog-list \"" + list + L"\""
-                          : which == CMD_HERE     ? cmd + L" --extract-list here \"" + list + L"\""
-                          : which == CMD_SMART    ? cmd + L" --extract-list smart \"" + list + L"\""
-                          : which == CMD_EXTRACTDLG ? cmd + L" --extract-list dialog \"" + list + L"\""
-                                                  : cmd + L" --extract-list folder \"" + list + L"\"" +
-                                                        (into_.empty() ? L"" : L" --out \"" + into_ + L"\"");
-        std::wstring dir = paths_[0].substr(0, last_sep(paths_[0]) + 1);
-        STARTUPINFOW si = {sizeof(si)};
-        PROCESS_INFORMATION pi = {};
-        if (!CreateProcessW(nullptr, &line[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
-            DeleteFileW(list);
-            return HRESULT_FROM_WIN32(GetLastError());
-        }
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        return S_OK;
+        return launch(which, paths_, out_, into_);
     }
 
     IFACEMETHODIMP GetCommandString(UINT_PTR id, UINT type, UINT*, LPSTR name, UINT cch) {
@@ -455,10 +471,228 @@ public:
     }
 };
 
-class Factory : public IClassFactory {
+// ----- Windows 11's own context menu -----
+// The sparse package (MxZip.ContextMenu, registered by MxZip --register-modern-menu) names this class for files and
+// folders. Explorer shows one "MxZip" item; its submenu holds the same items as the classic menu above.
+struct Plan {
+    std::vector<std::wstring> paths, labels;
+    std::vector<int> cmds;
+    std::wstring out, into;
+};
+
+// "여기에 풀기(&Z)" -> "여기에 풀기", "- &MxZip" -> "- MxZip", "&&" -> "&": this menu shows the text as it is
+static std::wstring plain_label(const std::wstring& s) {
+    std::wstring r;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == L'(' && i + 3 < s.size() && s[i + 1] == L'&' && s[i + 3] == L')') {
+            i += 3;
+            continue;
+        }
+        if (s[i] == L'&') {
+            if (i + 1 < s.size() && s[i + 1] == L'&') {
+                r += L'&';
+                i++;
+            }
+            continue;
+        }
+        r += s[i];
+    }
+    return r;
+}
+
+// file system paths of the selection; empty when an item has none (a library, a phone, ...)
+static std::vector<std::wstring> item_paths(IShellItemArray* items) {
+    std::vector<std::wstring> paths;
+    DWORD n = 0;
+    if (!items || FAILED(items->GetCount(&n)))
+        return paths;
+    for (DWORD i = 0; i < n; i++) {
+        IShellItem* item = nullptr;
+        if (FAILED(items->GetItemAt(i, &item)))
+            return {};
+        PWSTR path = nullptr;
+        HRESULT hr = item->GetDisplayName(SIGDN_FILESYSPATH, &path);
+        item->Release();
+        if (FAILED(hr))
+            return {};
+        paths.push_back(path);
+        CoTaskMemFree(path);
+    }
+    return paths;
+}
+
+// the per-user switch that brings back the Windows 10 menu (MxZip's 환경설정 can set it)
+static bool classic_menu() {
+    wchar_t value[8] = {};
+    DWORD cb = sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32",
+                        nullptr, RRF_RT_REG_SZ, nullptr, value, &cb) == ERROR_SUCCESS && value[0] == 0;
+}
+
+static HRESULT menu_icon(LPWSTR* icon) {
+    std::wstring src = icon_source();
+    if (src.empty()) {
+        *icon = nullptr;
+        return E_NOTIMPL;
+    }
+    return SHStrDupW((src + L",0").c_str(), icon);
+}
+
+// IUnknown and the IExplorerCommand parts both menu levels answer the same way
+template <class T> class CommandBase : public IExplorerCommand {
+protected:
     long refs_ = 1;
 
 public:
+    CommandBase() { InterlockedIncrement(&g_refs); }
+    virtual ~CommandBase() { InterlockedDecrement(&g_refs); }
+    IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) {
+        static const QITAB qit[] = {QITABENT(T, IExplorerCommand), {0}};
+        return QISearch(static_cast<T*>(this), qit, riid, ppv);
+    }
+    IFACEMETHODIMP_(ULONG) AddRef() { return InterlockedIncrement(&refs_); }
+    IFACEMETHODIMP_(ULONG) Release() {
+        long r = InterlockedDecrement(&refs_);
+        if (!r)
+            delete this;
+        return r;
+    }
+    IFACEMETHODIMP GetIcon(IShellItemArray*, LPWSTR* icon) { return menu_icon(icon); }
+    IFACEMETHODIMP GetToolTip(IShellItemArray*, LPWSTR* tip) {
+        *tip = nullptr;
+        return E_NOTIMPL;
+    }
+    IFACEMETHODIMP GetCanonicalName(GUID* guid) {
+        *guid = GUID_NULL;
+        return E_NOTIMPL;
+    }
+};
+
+class SubCommand : public CommandBase<SubCommand> {
+    std::shared_ptr<Plan> plan_;
+    size_t index_;
+
+public:
+    SubCommand(std::shared_ptr<Plan> plan, size_t index) : plan_(std::move(plan)), index_(index) {}
+    IFACEMETHODIMP GetTitle(IShellItemArray*, LPWSTR* name) {
+        return SHStrDupW(plain_label(plan_->labels[index_]).c_str(), name);
+    }
+    IFACEMETHODIMP GetState(IShellItemArray*, BOOL, EXPCMDSTATE* state) {
+        *state = ECS_ENABLED;
+        return S_OK;
+    }
+    IFACEMETHODIMP Invoke(IShellItemArray*, IBindCtx*) {
+        return launch(plan_->cmds[index_], plan_->paths, plan_->out, plan_->into);
+    }
+    IFACEMETHODIMP GetFlags(EXPCMDFLAGS* flags) {
+        *flags = ECF_DEFAULT;
+        return S_OK;
+    }
+    IFACEMETHODIMP EnumSubCommands(IEnumExplorerCommand** e) {
+        *e = nullptr;
+        return E_NOTIMPL;
+    }
+};
+
+class SubCommands : public IEnumExplorerCommand {
+    long refs_ = 1;
+    std::vector<IExplorerCommand*> items_;
+    size_t next_ = 0;
+
+public:
+    explicit SubCommands(const std::shared_ptr<Plan>& plan) {
+        InterlockedIncrement(&g_refs);
+        for (size_t i = 0; i < plan->cmds.size(); i++) {
+            SubCommand* c = new (std::nothrow) SubCommand(plan, i);
+            if (c)
+                items_.push_back(c);
+        }
+    }
+    ~SubCommands() {
+        for (auto* c : items_)
+            c->Release();
+        InterlockedDecrement(&g_refs);
+    }
+    IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) {
+        static const QITAB qit[] = {QITABENT(SubCommands, IEnumExplorerCommand), {0}};
+        return QISearch(this, qit, riid, ppv);
+    }
+    IFACEMETHODIMP_(ULONG) AddRef() { return InterlockedIncrement(&refs_); }
+    IFACEMETHODIMP_(ULONG) Release() {
+        long r = InterlockedDecrement(&refs_);
+        if (!r)
+            delete this;
+        return r;
+    }
+    IFACEMETHODIMP Next(ULONG count, IExplorerCommand** out, ULONG* fetched) {
+        ULONG n = 0;
+        for (; n < count && next_ < items_.size(); n++, next_++) {
+            items_[next_]->AddRef();
+            out[n] = items_[next_];
+        }
+        if (fetched)
+            *fetched = n;
+        return n == count ? S_OK : S_FALSE;
+    }
+    IFACEMETHODIMP Skip(ULONG count) {
+        next_ = next_ + count < items_.size() ? next_ + count : items_.size();
+        return next_ < items_.size() ? S_OK : S_FALSE;
+    }
+    IFACEMETHODIMP Reset() {
+        next_ = 0;
+        return S_OK;
+    }
+    IFACEMETHODIMP Clone(IEnumExplorerCommand** e) {
+        *e = nullptr;
+        return E_NOTIMPL;
+    }
+};
+
+// The top item. Explorer asks GetState with the selection before it lists the submenu, so the plan is made there.
+class MxZipCommand : public CommandBase<MxZipCommand> {
+    std::shared_ptr<Plan> plan_;
+
+public:
+    IFACEMETHODIMP GetTitle(IShellItemArray*, LPWSTR* name) { return SHStrDupW(L"MxZip", name); }
+    IFACEMETHODIMP GetState(IShellItemArray* items, BOOL, EXPCMDSTATE* state) {
+        *state = ECS_HIDDEN;
+        plan_.reset();
+        if (classic_menu())  // Explorer shows the classic menu, where the classic handler's items already are
+            return S_OK;
+        auto plan = std::make_shared<Plan>();
+        plan->paths = item_paths(items);
+        if (plan->paths.empty() || read_command().empty())
+            return S_OK;
+        plan_items(plan->paths, plan->out, plan->into, plan->cmds, plan->labels);
+        if (plan->cmds.empty())
+            return S_OK;
+        plan_ = plan;
+        *state = ECS_ENABLED;
+        return S_OK;
+    }
+    IFACEMETHODIMP Invoke(IShellItemArray*, IBindCtx*) { return E_NOTIMPL; }
+    IFACEMETHODIMP GetFlags(EXPCMDFLAGS* flags) {
+        *flags = ECF_HASSUBCOMMANDS;
+        return S_OK;
+    }
+    IFACEMETHODIMP EnumSubCommands(IEnumExplorerCommand** e) {
+        *e = nullptr;
+        if (!plan_)
+            return E_FAIL;
+        SubCommands* list = new (std::nothrow) SubCommands(plan_);
+        if (!list)
+            return E_OUTOFMEMORY;
+        *e = list;
+        return S_OK;
+    }
+};
+
+class Factory : public IClassFactory {
+    long refs_ = 1;
+    bool modern_;  // CLSID_MxZipCommand (Windows 11 menu) or CLSID_MxZipMenu (classic menu)
+
+public:
+    explicit Factory(bool modern) : modern_(modern) {}
     IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) {
         static const QITAB qit[] = {QITABENT(Factory, IClassFactory), {0}};
         return QISearch(this, qit, riid, ppv);
@@ -474,7 +708,8 @@ public:
         *ppv = nullptr;
         if (outer)
             return CLASS_E_NOAGGREGATION;
-        MxZipMenu* m = new (std::nothrow) MxZipMenu();
+        IUnknown* m = modern_ ? static_cast<IUnknown*>(new (std::nothrow) MxZipCommand())
+                              : static_cast<IUnknown*>(static_cast<IContextMenu*>(new (std::nothrow) MxZipMenu()));
         if (!m)
             return E_OUTOFMEMORY;
         HRESULT hr = m->QueryInterface(riid, ppv);
@@ -497,9 +732,10 @@ BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID) {
 
 STDAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void** ppv) {
     *ppv = nullptr;
-    if (!IsEqualCLSID(clsid, CLSID_MxZipMenu))
+    bool modern = IsEqualCLSID(clsid, CLSID_MxZipCommand);
+    if (!modern && !IsEqualCLSID(clsid, CLSID_MxZipMenu))
         return CLASS_E_CLASSNOTAVAILABLE;
-    Factory* f = new (std::nothrow) Factory();
+    Factory* f = new (std::nothrow) Factory(modern);
     if (!f)
         return E_OUTOFMEMORY;
     HRESULT hr = f->QueryInterface(riid, ppv);
