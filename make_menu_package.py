@@ -11,6 +11,7 @@ Windows developer mode.
 import base64
 import glob
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,11 +48,10 @@ def run(argv):
 
 
 def main() -> int:
-    from PIL import Image
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, "AppxManifest.xml"), "w", encoding="utf-8", newline="\r\n") as f:
         f.write(manifest(__version__))
-    Image.open(os.path.join(ROOT, "MxZip.png")).convert("RGBA").resize((150, 150)).save(os.path.join(OUT, "logo.png"))
+    shutil.copyfile(os.path.join(ROOT, "MxZip.png"), os.path.join(OUT, "logo.png"))  # Windows scales the logo
     msix, cer = os.path.join(OUT, "MxZip-menu.msix"), os.path.join(OUT, "MxZip-menu.cer")
     for stale in (msix, cer):
         if os.path.exists(stale):
