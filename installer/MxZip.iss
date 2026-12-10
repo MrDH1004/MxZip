@@ -48,6 +48,7 @@ Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 [Tasks]
 Name: "assoc"; Description: "압축 파일(.zip, .7z, .tar 등)을 MxZip으로 열기"
 Name: "autoupdate"; Description: "업데이트 자동 확인 (앱을 실행할 때마다 GitHub에 최신 버전 문의)"
+Name: "win11menu"; Description: "Windows 11 우클릭 메뉴에 바로 표시 (관리자 승인 1회)"; MinVersion: 10.0.22000
 Name: "desktopicon"; Description: "바탕 화면에 바로 가기 만들기"; Flags: unchecked
 
 [InstallDelete]
@@ -66,6 +67,8 @@ Name: "{userdesktop}\MxZip"; Filename: "{app}\MxZip.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\MxZip.exe"; Parameters: "--register-shell"; Flags: runhidden waituntilterminated
+; MxZip's certificate is trusted (UAC prompt) and the menu package registered; an update keeps the user's choice
+Filename: "{app}\MxZip.exe"; Parameters: "--modern-menu on"; Tasks: win11menu; Flags: runhidden waituntilterminated; Check: not IsUpdate
 ; these apply the tasks-page choices; an update keeps whatever the user set in the app since
 ; also after replacing a yzip install that had file associations (its uninstaller removed them)
 Filename: "{app}\MxZip.exe"; Parameters: "--associate"; Flags: runhidden waituntilterminated; Check: ShouldAssociate
