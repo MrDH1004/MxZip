@@ -45,6 +45,11 @@ RestartApplications=no
 [Languages]
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 
+[Messages]
+; the window title carries the version ("MxZip 1.0.14 설치"); Inno's default shows the name only
+SetupWindowTitle=MxZip {#AppVersion} 설치
+UninstallAppFullTitle=MxZip {#AppVersion} 제거
+
 [Tasks]
 Name: "assoc"; Description: "압축 파일(.zip, .7z, .tar 등)을 MxZip으로 열기"
 Name: "autoupdate"; Description: "업데이트 자동 확인 (앱을 실행할 때마다 GitHub에 최신 버전 문의)"
