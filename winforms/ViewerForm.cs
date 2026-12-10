@@ -51,6 +51,8 @@ sealed class ViewerForm : Form
     readonly Panel empty = new();
     readonly Panel status = new();
     readonly TextLabel statusText = new();
+    // "MxZip 1.0.14": the version the build stamped (ProductVersion without the "+commit" suffix)
+    static readonly string AppTitle = "MxZip " + Application.ProductVersion.Split('+')[0];
     readonly ThinProgress progress;
     readonly LinkLabel cancelLink = new();
     readonly ShellIcons icons;
@@ -60,7 +62,7 @@ sealed class ViewerForm : Form
     {
         settings = AppSettings.Load();
         theme = Theme.Load(Environment.GetEnvironmentVariable("MXZIP_THEME") ?? settings.Theme);  // env: tests
-        Text = "MxZip";
+        Text = AppTitle;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font(settings.FontFamily.Length > 0 ? settings.FontFamily : Theme.DefaultFamily, settings.FontSize);
@@ -566,7 +568,7 @@ sealed class ViewerForm : Form
         password = null;
         entries = new();
         damaged = new();
-        Text = "MxZip";
+        Text = AppTitle;
         listFrame.Visible = summary.Visible = summaryGap.Visible = false;
         empty.Visible = true;
         statusText.Text = "";
@@ -602,7 +604,7 @@ sealed class ViewerForm : Form
     {
         archive = path;
         editable = false;  // until the listing says so: adding stays hidden for a read-only or cancelled archive
-        Text = Path.GetFileName(path) + " - MxZip";
+        Text = Path.GetFileName(path) + " - " + AppTitle;
         empty.Visible = false;
         listFrame.Visible = summary.Visible = summaryGap.Visible = true;
         list.Items.Clear();

@@ -21,6 +21,8 @@
     <Copyright>YMX</Copyright>
     <!-- run on a newer .NET Desktop runtime when 9 is not installed (.NET 9 support is ending) -->
     <RollForward>Major</RollForward>
+    <!-- the window title shows it; build.ps1 passes -p:Version, a plain dotnet build reads version.py -->
+    <Version Condition="'$(Version)' == ''">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\version.py')), '__version__ = "([^"]+)"').Groups[1].Value)</Version>
   </PropertyGroup>
 
 </Project>
